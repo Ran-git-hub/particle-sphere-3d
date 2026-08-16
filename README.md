@@ -18,7 +18,7 @@ cd particle-sphere-3d
 node serve.js            # any static server works; alternatives below
 ```
 
-Then open **<http://127.0.0.1:8765/>** in a modern browser (Chrome, Edge, Firefox, Safari ≥ 16).
+Then open localhost in a modern browser (Chrome, Edge, Firefox, Safari ≥ 16).
 
 ### Other ways to run the server
 
