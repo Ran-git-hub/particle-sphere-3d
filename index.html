@@ -1,0 +1,1425 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Particle Universe · 5000 · Three.js</title>
+
+<style>
+/* ============================================================
+   Global / reset
+   ============================================================ */
+*, *::before, *::after { box-sizing: border-box; }
+html, body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: #04060e;
+  color: #e7eaf3;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+}
+canvas { display: block; }
+
+/* ============================================================
+   Top-left: title + hint
+   ============================================================ */
+#title {
+  position: fixed;
+  top: 18px;
+  left: 22px;
+  z-index: 10;
+  pointer-events: none;
+  transition: opacity 1.2s ease;
+}
+#title h1 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 500;
+  letter-spacing: 1px;
+  color: #d6e6ff;
+  text-shadow: 0 0 18px rgba(126, 200, 255, 0.35);
+}
+#title p {
+  margin: 6px 0 0 0;
+  font-size: 12px;
+  color: #8895ad;
+  letter-spacing: 0.3px;
+}
+#title.faded { opacity: 0.25; }
+#title:hover { opacity: 1; }
+
+/* ============================================================
+   Top-right: FPS
+   ============================================================ */
+#fps {
+  position: fixed;
+  top: 18px;
+  right: 22px;
+  z-index: 10;
+  font-size: 12px;
+  letter-spacing: 0.5px;
+  color: #8895ad;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+/* ============================================================
+   Bottom: toolbar
+   ============================================================ */
+#ui {
+  position: fixed;
+  bottom: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+  display: flex;
+  gap: 14px;
+  padding: 10px 16px;
+  background: rgba(8, 12, 24, 0.55);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(126, 200, 255, 0.12);
+  border-radius: 14px;
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.35);
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: calc(100vw - 32px);
+}
+#ui .group {
+  --g: #7ec8ff;          /* per-group accent color, overridden below */
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-right: 1px solid rgba(255,255,255,0.06);
+}
+#ui .group:last-child { border-right: none; }
+
+/* Group accent colors — eye can tell at a glance which "section" is selected */
+#ui .group[data-kind="shape"]    { --g: #7ec8ff; }   /* cyan-blue:  the formations */
+#ui .group[data-kind="mode"]     { --g: #98e5c8; }   /* mint:      interaction mode */
+#ui .group[data-kind="theme"]    { --g: #c898ff; }   /* violet:    palette */
+#ui .group[data-kind="toggles"]  { --g: #ffb878; }   /* amber:     persistent behaviors */
+#ui .group[data-kind="actions"]   { --g: #ff8a90; }   /* coral:     one-shot actions */
+
+#ui .group label {
+  font-size: 11px;
+  letter-spacing: 1px;
+  color: #6f7c95;
+  margin-right: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+/* Group icon prefix — uses the group's accent color so the icon signals both
+   "this is the group header" and "this group's color scheme" */
+#ui .group label::before {
+  content: attr(data-icon);
+  display: inline-block;
+  width: 12px;
+  text-align: center;
+  color: var(--g);
+  opacity: 0.85;
+  font-size: 13px;
+}
+
+#ui button {
+  background: rgba(255,255,255,0.04);
+  border: 1px solid rgba(255,255,255,0.07);
+  color: #c5cee0;
+  font-size: 13px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  font-family: inherit;
+  letter-spacing: 0.5px;
+}
+#ui button:hover {
+  background: rgba(255,255,255,0.10);
+  border-color: rgba(255,255,255,0.25);
+  color: #e7eaf3;
+}
+#ui button.active {
+  background: rgba(126, 200, 255, 0.18);
+  border-color: rgba(126, 200, 255, 0.55);
+  color: #d6e6ff;
+  box-shadow: 0 0 12px rgba(126, 200, 255, 0.18) inset;
+}
+/* Active button inherits the parent group's accent color — selected state
+   reads as "this group's color = selected" at a glance */
+#ui .group[data-kind] button.active {
+  background: rgba(255,255,255,0.05);
+  border-color: var(--g);
+  color: var(--g);
+  box-shadow: 0 0 14px var(--g) inset, 0 0 12px rgba(255,255,255,0.05);
+  font-weight: 600;
+}
+
+/* ============================================================
+   Responsive: collapse toolbar on narrow screens
+   ============================================================ */
+@media (max-width: 720px) {
+  #title h1 { font-size: 15px; }
+  #title p { font-size: 11px; }
+  #ui { padding: 8px 10px; gap: 8px; }
+  #ui .group { padding: 0 6px; gap: 4px; }
+  #ui .group label { display: none; }      /* hide section labels on small screens, icons carry the meaning */
+  #ui button { padding: 5px 8px; font-size: 12px; }
+}
+</style>
+</head>
+<body>
+
+<div id="title">
+  <h1>Particle Universe · 5000</h1>
+  <p>Click to pin attractor · click again removes · drag to orbit</p>
+</div>
+
+<div id="fps">FPS · --</div>
+
+<div id="ui">
+  <div class="group" data-kind="shape">
+    <label data-icon="◇">Shape</label>
+    <button data-shape="0" class="active">Sphere</button>
+    <button data-shape="1">Galaxy</button>
+    <button data-shape="2">Helix</button>
+    <button data-shape="3">Cube</button>
+    <button data-shape="4">Torus</button>
+    <button data-shape="5">Heart</button>
+    <button data-shape="6">Octa</button>
+    <button data-shape="7">Pyramid</button>
+    <button data-shape="8">Infinity</button>
+    <button data-shape="9">Möbius</button>
+  </div>
+  <div class="group" data-kind="mode">
+    <label data-icon="⌖">Mode</label>
+    <button id="mode-attract" class="active">Attract</button>
+    <button id="mode-repel">Repel</button>
+  </div>
+  <div class="group" data-kind="theme">
+    <label data-icon="◈">Theme</label>
+    <button data-theme="0" class="active">Cosmic</button>
+    <button data-theme="1">Lava</button>
+    <button data-theme="2">Aurora</button>
+    <button data-theme="3">Mono</button>
+  </div>
+  <div class="group" data-kind="toggles">
+    <label data-icon="◐">Toggle</label>
+    <button id="boids">Flock</button>
+    <button id="demo">Auto</button>
+  </div>
+  <div class="group" data-kind="actions">
+    <label data-icon="⊕">Action</label>
+    <button id="impulse" title="Shockwave">Shockwave</button>
+    <button id="clear-attractors" title="Remove all pinned attractors">Pins</button>
+    <button id="reset" title="Reset everything">Reset</button>
+  </div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+/* ============================================================
+   Constants
+   ============================================================ */
+const N = 5000;                         // total particle count
+const SPHERE_R = 3.5;                   // sphere radius; size reference for other shapes
+const STEP_DT = 1 / 60;                 // fixed physics step (seconds)
+const MAX_STEPS_PER_FRAME = 4;          // cap substeps to prevent spiral-of-death on slow frames
+const SPRING_K = 5.5;                   // spring-back strength toward shape home
+const DAMPING = 0.90;                   // velocity damping per step
+const ATTRACT_STRENGTH = 32;            // mouse attract/repel force magnitude
+const ATTRACT_SIGMA = 1.6;              // mouse Gaussian falloff sigma (world units)
+const IMPULSE_STRENGTH = 110;           // shockwave force magnitude at peak
+const IMPULSE_DECAY = 2.6;              // shockwave decay rate
+const MORPH_DURATION = 1.2;             // shape-morph duration (seconds)
+const IDLE_ROTATE_DELAY = 3.0;          // idle seconds before the scene starts autorotating
+const HISTORY = 6;                      // each particle drawn HISTORY times (slot 0 = newest, 5 = oldest)
+const TOTAL_POINTS = N * HISTORY;       // 30000 vertices total
+/* Boids (swarm) parameters — Reynolds 3 rules + spatial-hash acceleration */
+const NEIGHBOR_RADIUS = 1.4;            // radius within which neighbors influence each other
+const SEPARATION_WEIGHT = 14.0;         // repel — cranked up so particles visibly bounce off one another
+const ALIGNMENT_WEIGHT  = 1.0;          // match — steer toward neighbors' heading
+const COHESION_WEIGHT   = 0.5;          // attract — steer toward neighbor centroid
+const GRID_SIZE = 12;                   // cells per axis (12³ = 1728 cells)
+const GRID_TOTAL = GRID_SIZE * GRID_SIZE * GRID_SIZE;
+const BOIDS_SPAN = SPHERE_R * 2.6;      // grid coverage in world units (±SPAN/2)
+const INV_CELL = GRID_SIZE / BOIDS_SPAN;
+/* Persistent attractor parameters */
+const MAX_ATTRACTORS       = 12;        // soft cap on concurrent attractors
+const ATTRACTOR_GAUGE_R    = 0.55;      // world-distance threshold for "click hit an existing attractor"
+const ATTRACTOR_TAP_PIXELS = 6;         // screen-displacement below this counts as a tap (else it's an OrbitControls drag)
+const ATTRACTOR_PULSE_AMP  = 0.18;      // scale modulation amplitude during pulse
+const ATTRACTOR_PULSE_FREQ = 2.0;       // pulse frequency (rad/sec)
+
+/* ============================================================
+   Utilities
+   ============================================================ */
+function hslToRgb(h, s, l) {
+  h = ((h % 1) + 1) % 1;
+  const a = s * Math.min(l, 1 - l);
+  const f = (n) => {
+    const k = (n + h * 12) % 12;
+    return l - a * Math.max(-1, Math.min(Math.min(k - 3, 9 - k), 1));
+  };
+  return [f(0), f(8), f(4)];
+}
+const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
+
+/* ============================================================
+   Scene / camera / renderer
+   ============================================================ */
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x04060e);
+scene.fog = new THREE.FogExp2(0x04060e, 0.022);
+
+const camera = new THREE.PerspectiveCamera(
+  50, window.innerWidth / window.innerHeight, 0.1, 200
+);
+camera.position.set(0, 1.5, 9);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+document.body.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.target.set(0, 0, 0);
+controls.minDistance = 5;
+controls.maxDistance = 28;
+controls.enablePan = false;
+
+/* Dedicated scene for the particle rendering pass (no background → keeps the additive pass clean).
+   Declared up here so the persistent-attractor group and any later effects can use it. */
+const particlesScene = new THREE.Scene();
+
+/* Slowly fade the title hint a few seconds after first paint */
+setTimeout(() => document.getElementById('title').classList.add('faded'), 4000);
+
+/* ============================================================
+   Particle system
+   ============================================================ */
+const positions = new Float32Array(N * 3);       // current-frame positions
+const velocities = new Float32Array(N * 3);     // current-frame velocities
+const homes = new Float32Array(N * 3);           // shape target (possibly mid-morph)
+const homesPrev = new Float32Array(N * 3);       // morph source (for interpolation)
+const homesNext = new Float32Array(N * 3);       // morph destination
+
+/* Render buffers: N * HISTORY vertices. Each frame the latest position flows into slot 0,
+   older slots shift left and get overwritten. The 6 history copies make the comet tail. */
+const renderPositions = new Float32Array(TOTAL_POINTS * 3);  // uploaded as 'position'
+const renderTints     = new Float32Array(TOTAL_POINTS * 3);  // uploaded as 'aTint'
+const renderAlphas    = new Float32Array(TOTAL_POINTS);      // uploaded as 'aAlpha', never mutated at runtime
+
+/* Pre-fill renderAlphas: alpha for vertex (i, k) = 0.55^k,
+   i.e. 1.0 / 0.55 / 0.30 / 0.17 / 0.09 / 0.05 — bright head, fading tail.
+   Bloom blurs this into a smooth comet. */
+for (let k = 0; k < HISTORY; k++) {
+  const a = Math.pow(0.55, k);
+  for (let i = 0; i < N; i++) {
+    renderAlphas[i * HISTORY + k] = a;
+  }
+}
+
+/* Boids spatial hash — fixed-size 3D grid with linked-list per cell.
+   Rebuilt each frame in O(N) without GC pressure. */
+const cellHead    = new Int32Array(GRID_TOTAL);   // head particle index per cell, -1 = empty
+const nextInCell  = new Int32Array(N);            // next-particle link in the chain
+const outOfBounds = new Uint8Array(N);            // particles that escaped BOIDS_SPAN
+cellHead.fill(-1);
+let boidsEnabled = false;
+
+/* ============================================================
+   Persistent attractors (click to place, click again to remove, X to clear)
+   ============================================================ */
+const attractors = [];                          // each item = { pos, mesh, phase }
+const attractorGroup = new THREE.Group();       // dropped into particlesScene so it goes through RenderPass + Bloom
+particlesScene.add(attractorGroup);
+
+function createAttractorMesh() {
+  /* Warm-white outer sphere + pure-white inner core — bloom naturally turns this into a glowing ember */
+  const outerGeom = new THREE.SphereGeometry(0.10, 14, 14);
+  const outerMat  = new THREE.MeshBasicMaterial({ color: 0xfff6d8 });
+  const innerGeom = new THREE.SphereGeometry(0.04, 10, 10);
+  const innerMat  = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(outerGeom, outerMat));
+  g.add(new THREE.Mesh(innerGeom, innerMat));
+  return g;
+}
+
+function addAttractor(worldPos) {
+  const mesh = createAttractorMesh();
+  mesh.position.copy(worldPos);
+  attractorGroup.add(mesh);
+  attractors.push({
+    pos: worldPos.clone(),
+    mesh,
+    phase: Math.random() * Math.PI * 2     // randomized phase so pulses don't sync up
+  });
+}
+
+function removeAttractor(idx) {
+  const a = attractors[idx];
+  attractorGroup.remove(a.mesh);
+  a.mesh.traverse(o => {
+    if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); }
+  });
+  attractors.splice(idx, 1);
+}
+
+function clearAttractors() {
+  while (attractors.length) removeAttractor(attractors.length - 1);
+}
+
+const particleGeometry = new THREE.BufferGeometry();
+particleGeometry.setAttribute('position', new THREE.BufferAttribute(renderPositions, 3).setUsage(THREE.DynamicDrawUsage));
+particleGeometry.setAttribute('aTint',    new THREE.BufferAttribute(renderTints,     3).setUsage(THREE.DynamicDrawUsage));
+particleGeometry.setAttribute('aAlpha',   new THREE.BufferAttribute(renderAlphas,    1));   // static buffer, no DynamicDrawUsage needed
+
+const particleMaterial = new THREE.ShaderMaterial({
+  uniforms: {
+    uPixelRatio: { value: Math.min(window.devicePixelRatio, 2) }
+  },
+  vertexShader: /* glsl */`
+    attribute vec3 aTint;
+    attribute float aAlpha;
+    varying vec3 vColor;
+    varying float vAlpha;
+    uniform float uPixelRatio;
+    void main() {
+      vec4 mv = modelViewMatrix * vec4(position, 1.0);
+      // slightly smaller than the original 16.0 since each particle is drawn HISTORY=6 times
+      gl_PointSize = 11.0 * uPixelRatio / max(0.5, -mv.z);
+      gl_Position = projectionMatrix * mv;
+      vColor = aTint;
+      vAlpha = aAlpha;
+    }
+  `,
+  fragmentShader: /* glsl */`
+    varying vec3 vColor;
+    varying float vAlpha;
+    void main() {
+      // round point: bright core, soft halo
+      vec2 uv = gl_PointCoord * 2.0 - 1.0;
+      float r2 = dot(uv, uv);
+      if (r2 > 1.0) discard;
+      float core = exp(-r2 * 3.5);
+      float halo = exp(-r2 * 1.4) * 0.4;
+      float a = clamp(core + halo, 0.0, 1.0);
+      vec3 col = vColor * (0.7 + core * 1.6);
+      // tiny white kick at the very center for a hot-spot look
+      col += vec3(0.15) * pow(core, 6.0);
+      // AdditiveBlending: the main contribution is src.rgb; scale by vAlpha to dim trail slots
+      gl_FragColor = vec4(col * vAlpha, a * vAlpha);
+    }
+  `,
+  transparent: true,
+  depthWrite: false,
+  depthTest: false,
+  blending: THREE.AdditiveBlending
+});
+
+const particles = new THREE.Points(particleGeometry, particleMaterial);
+particles.frustumCulled = false;
+
+// Wrap particles in a Group so the whole assembly autorotates as one (idle "exhibit" feel)
+const particleGroup = new THREE.Group();
+particleGroup.add(particles);
+
+particlesScene.add(particleGroup);
+
+/* ============================================================
+   Post-processing: Bloom + output
+   ============================================================ */
+const bloomPass = new UnrealBloomPass(
+  new THREE.Vector2(window.innerWidth, window.innerHeight),
+  1.2,   // strength
+  0.8,   // radius
+  0.10   // threshold (lower = more pixels qualify for bloom)
+);
+const outputPass = new OutputPass();
+
+/* HDR chain: pass a HalfFloat render target so bright additive particles don't get clipped at 1.0 */
+const composerTarget = new THREE.WebGLRenderTarget(
+  Math.floor(window.innerWidth * Math.min(window.devicePixelRatio, 2)),
+  Math.floor(window.innerHeight * Math.min(window.devicePixelRatio, 2)),
+  {
+    format: THREE.RGBAFormat,
+    type: THREE.HalfFloatType,
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter
+  }
+);
+const composer = new EffectComposer(renderer, composerTarget);
+composer.addPass(new RenderPass(particlesScene, camera));
+composer.addPass(bloomPass);
+composer.addPass(outputPass);
+
+/* ============================================================
+   Shape generators
+   Each function writes the next-shape home positions into `out` (Float32Array, length N*3)
+   ============================================================ */
+const generators = [
+  /* 0 · Sphere — uniform Fibonacci-sphere distribution */
+  function shapeSphere(out) {
+    const R = SPHERE_R;
+    for (let i = 0; i < N; i++) {
+      const phi = i * 2.39996323;                 // golden angle
+      const y = 1 - 2 * (i + 0.5) / N;
+      const r = Math.sqrt(Math.max(0, 1 - y * y));
+      out[3 * i]     = Math.cos(phi) * r * R;
+      out[3 * i + 1] = y * R;
+      out[3 * i + 2] = Math.sin(phi) * r * R;
+    }
+  },
+
+  /* 1 · Galaxy — 2-arm spiral with central bulge */
+  function shapeGalaxy(out) {
+    const bulge = Math.floor(N * 0.18);
+    for (let i = 0; i < N; i++) {
+      if (i < bulge) {
+        // Central bulge — denser ball distribution
+        const phi = i * 2.39996323;
+        const y = 1 - 2 * (i + 0.5) / bulge;
+        const r = Math.sqrt(Math.max(0, 1 - y * y));
+        const rb = 0.9;
+        out[3 * i]     = Math.cos(phi) * r * rb;
+        out[3 * i + 1] = y * rb;
+        out[3 * i + 2] = Math.sin(phi) * r * rb;
+      } else {
+        const j = i - bulge;
+        const total = N - bulge;
+        const t = (j / total) * Math.PI * 6;
+        const arm = (j % 2) ? 1 : 0;
+        const phase = arm * Math.PI + t * 1.4;
+        const radius = 0.7 + t * 0.22;
+        const yWave = 0.35 * Math.sin(t * 4) * Math.exp(-t * 0.12);
+        out[3 * i]     = Math.cos(phase) * radius;
+        out[3 * i + 1] = yWave;
+        out[3 * i + 2] = Math.sin(phase) * radius;
+      }
+    }
+  },
+
+  /* 2 · Double Helix — DNA-ish */
+  function shapeHelix(out) {
+    const R = 2.4;
+    const turns = 5;
+    for (let i = 0; i < N; i++) {
+      const t = (i / N) * Math.PI * 2 * turns;
+      const strand = i % 3;     // 0,1 = the two strands; 2 = the "rungs" between them
+      if (strand < 2) {
+        const phase = strand * Math.PI + t;
+        out[3 * i]     = Math.cos(phase) * R;
+        out[3 * i + 1] = (i / N - 0.5) * 7.5;
+        out[3 * i + 2] = Math.sin(phase) * R;
+      } else {
+        // middle rungs: interpolated between the two strands
+        const u = (i / N);
+        const phase = t;
+        const lerp = 0.5 + 0.5 * Math.cos(t * 2);
+        const xr = Math.cos(phase) * R * lerp;
+        const zr = Math.sin(phase) * R * lerp;
+        out[3 * i]     = xr * 0.4;
+        out[3 * i + 1] = (u - 0.5) * 7.5;
+        out[3 * i + 2] = zr * 0.4;
+      }
+    }
+  },
+
+  /* 3 · Cube — uniform lattice */
+  function shapeCube(out) {
+    const side = 17;                    // 17³ = 4913 sites, close to N
+    const half = (side - 1) / 2;
+    const step = (SPHERE_R * 2) / (side - 1) * 1.05;
+    for (let i = 0; i < N; i++) {
+      const a = Math.floor(i / (side * side));
+      const b = Math.floor((i % (side * side)) / side);
+      const c = i % side;
+      out[3 * i]     = (a - half) * step;
+      out[3 * i + 1] = (b - half) * step;
+      out[3 * i + 2] = (c - half) * step;
+    }
+  },
+
+  /* 4 · Torus — standard parameterized donut */
+  function shapeTorus(out) {
+    const R = 2.5;     // major radius
+    const r = 0.85;    // minor radius
+    const vTurns = 6;  // wraps around the minor circle
+    for (let i = 0; i < N; i++) {
+      const u = (i / N) * Math.PI * 2;
+      const v = ((i * vTurns / N) % 1) * Math.PI * 2;
+      const cosU = Math.cos(u), sinU = Math.sin(u);
+      const cosV = Math.cos(v), sinV = Math.sin(v);
+      out[3 * i]     = (R + r * cosV) * cosU;
+      out[3 * i + 1] = r * sinV;
+      out[3 * i + 2] = (R + r * cosV) * sinU;
+    }
+  },
+
+  /* 5 · Heart — classic 2D heart curve with some thickness */
+  function shapeHeart(out) {
+    for (let i = 0; i < N; i++) {
+      const t = (i / N) * Math.PI * 2;
+      const sinT = Math.sin(t), cosT = Math.cos(t);
+      /* 2D heart parametric equation */
+      const x2d = 16 * Math.pow(sinT, 3);
+      const y2d = 13 * cosT - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t);
+      const scale = 0.24;
+      /* Add z-thickness per particle + a touch of y-jitter so the heart feels 3D */
+      const z = Math.sin(i * 0.137) * 0.45;
+      const yWobble = Math.sin(i * 0.211) * 0.12;
+      out[3 * i]     = x2d * scale;
+      out[3 * i + 1] = y2d * scale + 1.0 + yWobble;
+      out[3 * i + 2] = z;
+    }
+  },
+
+  /* 6 · Octahedron — 8 triangular faces, evenly distributed */
+  function shapeOctahedron(out) {
+    const R = SPHERE_R;
+    const verts = [
+      [ R, 0, 0], [-R, 0, 0],
+      [ 0, R, 0], [ 0,-R, 0],
+      [ 0, 0, R], [ 0, 0,-R]
+    ];
+    const faces = [
+      [0, 2, 4], [2, 0, 5], [0, 4, 3], [4, 2, 1],
+      [5, 1, 2], [5, 3, 1], [3, 4, 1], [5, 0, 3]
+    ];
+    const per = Math.ceil(N / 8);
+    const side = Math.ceil(Math.sqrt(per));
+    for (let i = 0; i < N; i++) {
+      const fi = i % 8;
+      const local = Math.floor(i / 8);
+      const ax = local % side;
+      const ay = Math.floor(local / side);
+      const u = (ax + 0.5) / side;
+      const v = (ay + 0.5) / side;
+      const a = Math.sqrt(u);   // uniform-area triangle sampling
+      const b = v;
+      const f = faces[fi];
+      const v0 = verts[f[0]], v1 = verts[f[1]], v2 = verts[f[2]];
+      out[3 * i]     = (1 - a) * v0[0] + a * ((1 - b) * v1[0] + b * v2[0]);
+      out[3 * i + 1] = (1 - a) * v0[1] + a * ((1 - b) * v1[1] + b * v2[1]);
+      out[3 * i + 2] = (1 - a) * v0[2] + a * ((1 - b) * v1[2] + b * v2[2]);
+    }
+  },
+
+  /* 7 · Pyramid — stepped square cross-sections; y biased toward base via sqrt */
+  function shapePyramid(out) {
+    const baseY = -2.2;
+    const apexY = 2.5;
+    const half = 3.0;
+    for (let i = 0; i < N; i++) {
+      const yT = Math.sqrt(i / N);    // bias toward the base
+      const yLevel = baseY + (apexY - baseY) * yT;
+      const side = half * (1 - yT);
+      const u = ((i * 7) % 97 + 0.5) / 97 - 0.5;
+      const v = ((i * 13) % 89 + 0.5) / 89 - 0.5;
+      const rotY = (i * 0.137) % 1;
+      const cR = Math.cos(rotY * Math.PI * 2);
+      const sR = Math.sin(rotY * Math.PI * 2);
+      const x1 = u * 2 * side, z1 = v * 2 * side;
+      out[3 * i]     = cR * x1 - sR * z1;
+      out[3 * i + 1] = yLevel;
+      out[3 * i + 2] = sR * x1 + cR * z1;
+    }
+  },
+
+  /* 8 · Infinity / Lemniscate — figure-8 curve with tube radius */
+  function shapeInfinity(out) {
+    const R = 3.0;
+    const tubeR = 0.45;
+    for (let i = 0; i < N; i++) {
+      const t = (i / N) * Math.PI * 2;
+      const sinT = Math.sin(t), cosT = Math.cos(t);
+      const denom = 1 + sinT * sinT;
+      const cx = R * cosT / denom;
+      const cy = R * sinT * cosT / denom;
+      /* Tube offset: walk around the curve once via t2 */
+      const t2 = ((i * 13) % N) / N * Math.PI * 2;
+      const profile = 1 - Math.abs(sinT);   // fatter in the middle, slimmer at the loops
+      const ox = Math.cos(t2) * tubeR * profile;
+      const oy = Math.sin(t2) * tubeR;
+      const oz = Math.cos(t2 * 1.3) * tubeR * 0.6;
+      out[3 * i]     = cx + ox;
+      out[3 * i + 1] = cy + oy;
+      out[3 * i + 2] = oz;
+    }
+  },
+
+  /* 9 · Möbius strip — single-sided twisted band */
+  function shapeMobius(out) {
+    const R = 2.8;
+    const w = 1.2;
+    for (let i = 0; i < N; i++) {
+      const u = (i / N) * Math.PI * 2;
+      const vFrac = ((i * 5) % N) / N;
+      const v = (vFrac - 0.5) * 2;          // -1..1 across the strip width
+      const halfTwist = u / 2;              // half-twist around the loop
+      const ringR = R + v * w * Math.cos(halfTwist);
+      out[3 * i]     = ringR * Math.cos(u);
+      out[3 * i + 1] = v * w * Math.sin(halfTwist);
+      out[3 * i + 2] = ringR * Math.sin(u);
+    }
+  }
+];
+
+/* ============================================================
+   Theme palettes
+   ============================================================ */
+const themes = [
+  /* 0 · Cosmic (blue → violet → cyan) */
+  function themeCosmic(i, px, py, pz, vMag) {
+    const seed = i / N;
+    const hue = 0.60 + 0.18 * Math.sin(seed * Math.PI * 2) + 0.10 * Math.min(1, vMag * 0.6);
+    return hslToRgb(hue, 0.85, 0.55 + Math.min(0.2, vMag * 0.4));
+  },
+  /* 1 · Lava (red → orange → gold) */
+  function themeLava(i, px, py, pz, vMag) {
+    const yMix = (py + SPHERE_R) / (2 * SPHERE_R);
+    const vMix = Math.min(1, vMag * 0.7);
+    const hue = 0.02 + 0.10 * (vMix * 0.5 + yMix * 0.5);
+    return hslToRgb(hue, 0.95, 0.55 + 0.20 * vMix);
+  },
+  /* 2 · Aurora (cyan-green, swept by altitude) */
+  function themeAurora(i, px, py, pz, vMag, t) {
+    const hue = 0.40 + 0.22 * Math.sin(py * 0.8 + t * 0.6) + 0.10 * Math.min(1, vMag);
+    return hslToRgb(hue, 0.75, 0.58 + Math.min(0.18, vMag * 0.35));
+  },
+  /* 3 · Mono (white/grey, brightness tracks velocity) */
+  function themeMono(i, px, py, pz, vMag) {
+    const l = 0.30 + 0.55 * Math.min(1, vMag * 0.8);
+    return [l, l, Math.min(1, l + 0.05)];
+  }
+];
+
+/* ============================================================
+   State
+   ============================================================ */
+let currentShape = 0;
+let currentTheme = 0;
+let morphTime = 0;
+let morphActive = false;
+let modeRepel = false;
+let idleTimer = 0;
+
+/* Mouse / touch */
+const raycaster = new THREE.Raycaster();
+const ndc = new THREE.Vector2();
+const mouseWorld = new THREE.Vector3();
+let mouseActive = false;
+/* Tap detection (tap vs drag) */
+let pointerDownX = 0, pointerDownY = 0;
+
+/* Shockwave */
+const impulsePos = new THREE.Vector3();
+let impulseT = 0;
+
+/* ============================================================
+   Initialization: snap the first frame into the shape-0 formation
+   ============================================================ */
+generators[0](homes);
+generators[0](homesPrev);
+generators[0](homesNext);
+for (let i = 0; i < N; i++) {
+  positions[3 * i]     = homesNext[3 * i];
+  positions[3 * i + 1] = homesNext[3 * i + 1];
+  positions[3 * i + 2] = homesNext[3 * i + 2];
+  /* Copy the sphere position into every HISTORY slot — resting particles show as a single dot (6 coincident copies) */
+  for (let k = 0; k < HISTORY; k++) {
+    const dst = (i * HISTORY + k) * 3;
+    renderPositions[dst]     = positions[3 * i];
+    renderPositions[dst + 1] = positions[3 * i + 1];
+    renderPositions[dst + 2] = positions[3 * i + 2];
+  }
+}
+for (let i = 0; i < TOTAL_POINTS * 3; i++) renderTints[i] = 0.5;
+
+/* ============================================================
+   Shape switching
+   ============================================================ */
+function switchShape(idx) {
+  if (idx === currentShape && !morphActive) return;
+  // Snapshot current `homes` into homesPrev — preserves mid-morph interpolation continuity
+  for (let i = 0; i < N * 3; i++) homesPrev[i] = homes[i];
+  generators[idx](homesNext);
+  currentShape = idx;
+  morphTime = 0;
+  morphActive = true;
+  // Highlight the active shape button
+  document.querySelectorAll('button[data-shape]').forEach(b => {
+    b.classList.toggle('active', parseInt(b.dataset.shape, 10) === idx);
+  });
+}
+
+function switchTheme(idx) {
+  currentTheme = idx;
+  document.querySelectorAll('button[data-theme]').forEach(b => {
+    b.classList.toggle('active', parseInt(b.dataset.theme, 10) === idx);
+  });
+}
+
+function setMode(repel) {
+  modeRepel = repel;
+  document.getElementById('mode-attract').classList.toggle('active', !repel);
+  document.getElementById('mode-repel').classList.toggle('active', repel);
+}
+
+function fireImpulse() {
+  // Shockwave origin = mouse world point if active, otherwise the scene center
+  if (mouseActive) {
+    impulsePos.copy(mouseWorld);
+  } else {
+    impulsePos.set(0, 0, 0);
+  }
+  impulseT = 1.0;
+}
+
+function resetAll() {
+  /* HARD reset: zero velocities, drop boids/attractors, snap homes to sphere
+     instantly. The previous version only zeroed velocities and faded `homes`
+     over 1.2s — invisible when Boids separation=14 was scattering particles
+     on the very next frame, or when persistent attractors kept tugging. */
+  for (let i = 0; i < N * 3; i++) velocities[i] = 0;
+  // Disable boids + drop attractors — otherwise both keep injecting forces
+  // and the reset looks like nothing happened.
+  boidsEnabled = false;
+  document.getElementById('boids').classList.remove('active');
+  clearAttractors();
+  // Snap `homes` straight to the sphere (no 1.2s morph — this is a reset, not a transition)
+  generators[0](homes);
+  homesPrev.set(homes);
+  homesNext.set(homes);
+  morphActive = false;
+  // Reset trail-render buffers so old trail colors/positions don't bleed into the new state
+  for (let i = 0; i < N; i++) {
+    const i3 = i * 3;
+    for (let k = 0; k < HISTORY; k++) {
+      const dst = (i * HISTORY + k) * 3;
+      renderPositions[dst]     = homes[i3];
+      renderPositions[dst + 1] = homes[i3 + 1];
+      renderPositions[dst + 2] = homes[i3 + 2];
+    }
+  }
+  // Also snap current positions to the sphere so the very first frame after reset is the sphere
+  positions.set(homes);
+  currentShape = 0;
+  document.querySelectorAll('button[data-shape]').forEach(b => {
+    b.classList.toggle('active', parseInt(b.dataset.shape, 10) === 0);
+  });
+}
+
+/* ============================================================
+   Auto-demo mode
+   ============================================================ */
+const DEMO_PERIOD = 4500;        // ms between automatic shape+theme swaps
+let demoTimer = null;
+let demoMode = false;
+
+function startDemo() {
+  if (demoTimer) return;
+  demoMode = true;
+  document.getElementById('demo').classList.add('active');
+  demoTimer = setInterval(() => {
+    /* Pick a random shape that isn't already current — avoids two-in-a-row */
+    let nextShape;
+    do { nextShape = Math.floor(Math.random() * generators.length); }
+    while (nextShape === currentShape && generators.length > 1);
+    switchShape(nextShape);
+    /* Same idea for theme */
+    let nextTheme;
+    do { nextTheme = Math.floor(Math.random() * themes.length); }
+    while (nextTheme === currentTheme && themes.length > 1);
+    switchTheme(nextTheme);
+  }, DEMO_PERIOD);
+}
+
+function stopDemo() {
+  if (!demoTimer) return;
+  demoMode = false;
+  clearInterval(demoTimer);
+  demoTimer = null;
+  const btn = document.getElementById('demo');
+  if (btn) btn.classList.remove('active');
+}
+
+/* ============================================================
+   UI binding
+   ============================================================ */
+document.querySelectorAll('button[data-shape]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    stopDemo();
+    switchShape(parseInt(btn.dataset.shape, 10));
+  });
+});
+document.querySelectorAll('button[data-theme]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    stopDemo();
+    switchTheme(parseInt(btn.dataset.theme, 10));
+  });
+});
+document.getElementById('mode-attract').addEventListener('click', () => { stopDemo(); setMode(false); });
+document.getElementById('mode-repel').addEventListener('click', () => { stopDemo(); setMode(true); });
+document.getElementById('impulse').addEventListener('click', e => {
+  /* Use the button's own screen rect as the shockwave origin — "where I click is where it explodes" */
+  stopDemo();
+  const r = e.currentTarget.getBoundingClientRect();
+  projectPointer(r.left + r.width / 2, r.top + r.height / 2);
+  fireImpulse();
+});
+document.getElementById('demo').addEventListener('click', () => {
+  if (demoMode) stopDemo(); else startDemo();
+});
+document.getElementById('boids').addEventListener('click', () => {
+  boidsEnabled = !boidsEnabled;
+  document.getElementById('boids').classList.toggle('active', boidsEnabled);
+});
+document.getElementById('clear-attractors').addEventListener('click', () => {
+  stopDemo();
+  clearAttractors();
+});
+document.getElementById('reset').addEventListener('click', () => {
+  stopDemo();
+  resetAll();
+});
+
+/* ============================================================
+   Mouse / touch → world point
+   ============================================================ */
+const pointerPlane = new THREE.Plane();
+const planeNormal = new THREE.Vector3();
+const originVec = new THREE.Vector3(0, 0, 0);
+let savedModeRepel = false;  // saved mode before right-click, restored on release
+
+function projectPointer(clientX, clientY) {
+  ndc.set(
+    (clientX / window.innerWidth) * 2 - 1,
+    -(clientY / window.innerHeight) * 2 + 1
+  );
+  raycaster.setFromCamera(ndc, camera);
+  // Plane perpendicular to the camera, through the world origin
+  planeNormal.copy(camera.position).normalize();
+  pointerPlane.setFromNormalAndCoplanarPoint(planeNormal, originVec);
+  const hit = raycaster.ray.intersectPlane(pointerPlane, mouseWorld);
+  if (hit) {
+    mouseActive = true;
+    idleTimer = 0;
+  }
+}
+
+window.addEventListener('pointermove', e => {
+  /* Keep particle tracking alive when the cursor moves over the UI too —
+     refusing here would make the toolbar feel like it's "blocking" interaction */
+  projectPointer(e.clientX, e.clientY);
+});
+window.addEventListener('pointerdown', e => {
+  if (e.button !== undefined && e.button === 2) {
+    // Right-click: temporarily enter repel mode; restored on release
+    savedModeRepel = modeRepel;
+    setMode(true);
+    return;
+  }
+  /* Clicks landing on the UI are owned by their button — don't double-fire
+     attractor / impulse here, which would make particles attract to the button
+     and then the shockwave repel them, netting to "nothing happens" */
+  if (e.target && e.target.closest && e.target.closest('#ui')) return;
+  if (e.target && e.target.closest && e.target.closest('#title')) return;
+  // Record start-of-press screen coords to distinguish tap (<6px) from drag (OrbitControls rotate)
+  pointerDownX = e.clientX;
+  pointerDownY = e.clientY;
+  projectPointer(e.clientX, e.clientY);
+  // Mouse-down on canvas → trigger one shockwave
+  fireImpulse();
+});
+window.addEventListener('pointerup', e => {
+  if (e.button !== undefined && e.button === 2) {
+    setMode(savedModeRepel);
+    return;
+  }
+  /* Tap detection: displacement below threshold → toggle attractor; else it was a drag */
+  if (e.target && e.target.closest && e.target.closest('#ui')) return;
+  const dx = Math.abs(e.clientX - pointerDownX);
+  const dy = Math.abs(e.clientY - pointerDownY);
+  if (dx + dy >= ATTRACTOR_TAP_PIXELS) return;
+  handleTap(e.clientX, e.clientY);
+});
+
+window.addEventListener('contextmenu', e => e.preventDefault());
+
+/* When the mouse leaves the window / the page goes background / loses focus,
+   release pointer tracking immediately — otherwise the attractor would latch
+   onto the last projected world point even after the cursor is gone */
+function releasePointer() {
+  mouseActive = false;
+  impulseT = 0;          // also cancel any in-flight shockwave
+}
+/* pointerleave doesn't bubble, so we hook it on documentElement to catch "mouse left the page" */
+document.documentElement.addEventListener('pointerleave', releasePointer);
+document.documentElement.addEventListener('mouseleave', releasePointer);
+/* Compat for older browsers + losing focus to another app / screen lock */
+window.addEventListener('blur', releasePointer);
+window.addEventListener('pointercancel', releasePointer);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) releasePointer();
+});
+
+/* Single-click toggles an attractor: reuse the projectPointer raycast to find the world point */
+const _tapHit = new THREE.Vector3();
+function handleTap(clientX, clientY) {
+  ndc.set(
+    (clientX / window.innerWidth) * 2 - 1,
+    -(clientY / window.innerHeight) * 2 + 1
+  );
+  raycaster.setFromCamera(ndc, camera);
+  planeNormal.copy(camera.position).normalize();
+  pointerPlane.setFromNormalAndCoplanarPoint(planeNormal, originVec);
+  if (!raycaster.ray.intersectPlane(pointerPlane, _tapHit)) return;
+
+  /* Find the nearest existing attractor */
+  let nearest = -1, nearestD2 = ATTRACTOR_GAUGE_R * ATTRACTOR_GAUGE_R;
+  for (let i = 0; i < attractors.length; i++) {
+    const d2 = attractors[i].pos.distanceToSquared(_tapHit);
+    if (d2 < nearestD2) { nearest = i; nearestD2 = d2; }
+  }
+  if (nearest >= 0) { removeAttractor(nearest); return; }
+  if (attractors.length >= MAX_ATTRACTORS) return;
+  addAttractor(_tapHit);
+}
+
+/* ============================================================
+   Keyboard
+   ============================================================ */
+window.addEventListener('keydown', e => {
+  // Number keys → shapes (1 maps to shape 0, etc.)
+  if (e.key === '1') { switchShape(0); e.preventDefault(); }
+  else if (e.key === '2') { switchShape(1); e.preventDefault(); }
+  else if (e.key === '3') { switchShape(2); e.preventDefault(); }
+  else if (e.key === '4') { switchShape(3); e.preventDefault(); }
+  // A → toggle attract/repel
+  else if (e.key === 'a' || e.key === 'A') {
+    setMode(!modeRepel);
+    e.preventDefault();
+  }
+  // T → cycle theme
+  else if (e.key === 't' || e.key === 'T') {
+    switchTheme((currentTheme + 1) % 4);
+    e.preventDefault();
+  }
+  // B → toggle boids (swarm)
+  else if (e.key === 'b' || e.key === 'B') {
+    boidsEnabled = !boidsEnabled;
+    document.getElementById('boids').classList.toggle('active', boidsEnabled);
+    e.preventDefault();
+  }
+  // X → clear all persistent attractors
+  else if (e.key === 'x' || e.key === 'X') {
+    clearAttractors();
+    e.preventDefault();
+  }
+  // Space → shockwave
+  else if (e.key === ' ') {
+    fireImpulse();
+    e.preventDefault();
+  }
+  // R → reset
+  else if (e.key === 'r' || e.key === 'R') {
+    resetAll();
+    e.preventDefault();
+  }
+  // Arrow Left/Right → manual shape cycling
+  else if (e.key === 'ArrowLeft') {
+    switchShape((currentShape + 3) % 4);
+    e.preventDefault();
+  }
+  else if (e.key === 'ArrowRight') {
+    switchShape((currentShape + 1) % 4);
+    e.preventDefault();
+  }
+});
+
+/* ============================================================
+   Physics & color update
+   ============================================================ */
+let stepAcc = 0;
+function stepPhysics(dt) {
+  const sig2 = ATTRACT_SIGMA * ATTRACT_SIGMA;
+  const useImpulse = impulseT > 0;
+  const sign = modeRepel ? -1 : 1;
+  for (let i = 0; i < N; i++) {
+    const i3 = i * 3;
+    let px = positions[i3], py = positions[i3 + 1], pz = positions[i3 + 2];
+    let vx = velocities[i3], vy = velocities[i3 + 1], vz = velocities[i3 + 2];
+    const hx = homes[i3], hy = homes[i3 + 1], hz = homes[i3 + 2];
+
+    // Spring back to home (current shape target, possibly mid-morph)
+    vx += (hx - px) * SPRING_K * dt;
+    vy += (hy - py) * SPRING_K * dt;
+    vz += (hz - pz) * SPRING_K * dt;
+
+    // Mouse attract / repel
+    if (mouseActive) {
+      const dx = mouseWorld.x - px;
+      const dy = mouseWorld.y - py;
+      const dz = mouseWorld.z - pz;
+      const d2 = dx * dx + dy * dy + dz * dz + 0.01;
+      const g = Math.exp(-d2 / (2 * sig2));
+      const invD = 1 / Math.sqrt(d2);
+      const f = g * ATTRACT_STRENGTH * sign;
+      vx += dx * invD * f * dt;
+      vy += dy * invD * f * dt;
+      vz += dz * invD * f * dt;
+    }
+
+    // Persistent attractors — one Gaussian pull per active attractor; same σ and strength as the mouse
+    // so the feel carries over naturally when the user swaps between them
+    for (let a = 0; a < attractors.length; a++) {
+      const ap = attractors[a].pos;
+      const dx = ap.x - px;
+      const dy = ap.y - py;
+      const dz = ap.z - pz;
+      const d2 = dx * dx + dy * dy + dz * dz + 0.01;
+      const g = Math.exp(-d2 / (2 * sig2));
+      const invD = 1 / Math.sqrt(d2);
+      const f = g * ATTRACT_STRENGTH;
+      vx += dx * invD * f * dt;
+      vy += dy * invD * f * dt;
+      vz += dz * invD * f * dt;
+    }
+
+    // Shockwave: outward push from impulsePos (always repels), decays over ~0.4s
+    if (useImpulse) {
+      const decay = Math.exp(-(1 - impulseT) * IMPULSE_DECAY);
+      const dx = px - impulsePos.x;
+      const dy = py - impulsePos.y;
+      const dz = pz - impulsePos.z;
+      const d2 = dx * dx + dy * dy + dz * dz + 0.05;
+      const g = Math.exp(-d2 / 3.0);
+      const invD = 1 / Math.sqrt(d2);
+      const f = g * IMPULSE_STRENGTH * decay;
+      vx += dx * invD * f * dt;
+      vy += dy * invD * f * dt;
+      vz += dz * invD * f * dt;
+    }
+
+    // Damping
+    vx *= DAMPING;
+    vy *= DAMPING;
+    vz *= DAMPING;
+
+    // Integrate (explicit Euler; dt is fixed at 1/60)
+    px += vx * dt;
+    py += vy * dt;
+    pz += vz * dt;
+
+    positions[i3]     = px;
+    positions[i3 + 1] = py;
+    positions[i3 + 2] = pz;
+    velocities[i3]     = vx;
+    velocities[i3 + 1] = vy;
+    velocities[i3 + 2] = vz;
+  }
+}
+
+function applyMorph(dt) {
+  if (!morphActive) return;
+  morphTime += dt;
+  const t = Math.min(1, morphTime / MORPH_DURATION);
+  const eased = t * t * (3 - 2 * t);   // smoothstep
+  for (let i = 0; i < N * 3; i++) {
+    homes[i] = homesPrev[i] + eased * (homesNext[i] - homesPrev[i]);
+  }
+  if (t >= 1) morphActive = false;
+}
+
+/* Boids spatial-hash rebuild: O(N) — push each particle into its cell's linked list head */
+function rebuildBoidsGrid() {
+  cellHead.fill(-1);
+  const half = BOIDS_SPAN / 2;
+  for (let i = 0; i < N; i++) {
+    const i3 = i * 3;
+    const px = positions[i3], py = positions[i3 + 1], pz = positions[i3 + 2];
+    const gx = Math.floor((px + half) * INV_CELL);
+    const gy = Math.floor((py + half) * INV_CELL);
+    const gz = Math.floor((pz + half) * INV_CELL);
+    if (gx < 0 || gx >= GRID_SIZE || gy < 0 || gy >= GRID_SIZE || gz < 0 || gz >= GRID_SIZE) {
+      outOfBounds[i] = 1;
+      nextInCell[i] = -1;
+      continue;
+    }
+    outOfBounds[i] = 0;
+    const cellIdx = gx * GRID_SIZE * GRID_SIZE + gy * GRID_SIZE + gz;
+    nextInCell[i] = cellHead[cellIdx];
+    cellHead[cellIdx] = i;
+  }
+}
+
+/* Boids three-rule force application — compute separation/alignment/cohesion in one pass per particle */
+function applyBoids(dt) {
+  const N_R2 = NEIGHBOR_RADIUS * NEIGHBOR_RADIUS;
+  const half = BOIDS_SPAN / 2;
+  const GSS = GRID_SIZE * GRID_SIZE;  // cached to avoid repeated multiply inside the hot loop
+  const SS = GRID_SIZE;
+  for (let i = 0; i < N; i++) {
+    if (outOfBounds[i]) continue;
+    const i3 = i * 3;
+    const px = positions[i3], py = positions[i3 + 1], pz = positions[i3 + 2];
+
+    const gx = Math.floor((px + half) * INV_CELL);
+    const gy = Math.floor((py + half) * INV_CELL);
+    const gz = Math.floor((pz + half) * INV_CELL);
+
+    let sepX = 0, sepY = 0, sepZ = 0;
+    let aliX = 0, aliY = 0, aliZ = 0;
+    let cohX = 0, cohY = 0, cohZ = 0;
+    let count = 0;
+
+    /* Walk the 27-cell neighborhood */
+    for (let dx = -1; dx <= 1; dx++) {
+      const nx = gx + dx; if (nx < 0 || nx >= GRID_SIZE) continue;
+      const base_x = nx * GSS;
+      for (let dy = -1; dy <= 1; dy++) {
+        const ny = gy + dy; if (ny < 0 || ny >= GRID_SIZE) continue;
+        const base_xy = base_x + ny * SS;
+        for (let dz = -1; dz <= 1; dz++) {
+          const nz = gz + dz; if (nz < 0 || nz >= GRID_SIZE) continue;
+          let j = cellHead[base_xy + nz];
+          while (j !== -1) {
+            if (j !== i) {
+              const j3 = j * 3;
+              const dxv = positions[j3]     - px;
+              const dyv = positions[j3 + 1] - py;
+              const dzv = positions[j3 + 2] - pz;
+              const d2 = dxv * dxv + dyv * dyv + dzv * dzv;
+              if (d2 < N_R2 && d2 > 1e-6) {
+                /* Separation: repel magnitude scales as 1/d² — close neighbors push harder */
+                const invD2 = 1 / d2;
+                sepX -= dxv * invD2;
+                sepY -= dyv * invD2;
+                sepZ -= dzv * invD2;
+                /* Alignment: accumulate neighbor velocities, mean later */
+                aliX += velocities[j3];
+                aliY += velocities[j3 + 1];
+                aliZ += velocities[j3 + 2];
+                /* Cohesion: accumulate neighbor positions, take centroid later */
+                cohX += positions[j3];
+                cohY += positions[j3 + 1];
+                cohZ += positions[j3 + 2];
+                count++;
+              }
+            }
+            j = nextInCell[j];
+          }
+        }
+      }
+    }
+
+    if (count === 0) continue;
+
+    /* Cohesion = (mean neighbor position - own position) → steer toward local center */
+    cohX = cohX / count - px;
+    cohY = cohY / count - py;
+    cohZ = cohZ / count - pz;
+    /* Alignment = (mean neighbor velocity - own velocity) → steer to match heading */
+    const iv = velocities[i3], ivy = velocities[i3 + 1], ivz = velocities[i3 + 2];
+    aliX = aliX / count - iv;
+    aliY = aliY / count - ivy;
+    aliZ = aliZ / count - ivz;
+
+    velocities[i3]     += (sepX * SEPARATION_WEIGHT + aliX * ALIGNMENT_WEIGHT + cohX * COHESION_WEIGHT) * dt;
+    velocities[i3 + 1] += (sepY * SEPARATION_WEIGHT + aliY * ALIGNMENT_WEIGHT + cohY * COHESION_WEIGHT) * dt;
+    velocities[i3 + 2] += (sepZ * SEPARATION_WEIGHT + aliZ * ALIGNMENT_WEIGHT + cohZ * COHESION_WEIGHT) * dt;
+  }
+}
+
+function shiftTrails() {
+  /* Each frame: shift each particle's 6 history copies one slot toward the tail,
+     write current position + current color into slot 0. Positions and colors
+     migrate together — the tail shows both the recent path AND the colors
+     that were captured at those past frames. */
+  for (let i = 0; i < N; i++) {
+    const base = i * HISTORY * 3;
+    for (let k = HISTORY - 1; k > 0; k--) {
+      const dst = base + k * 3;
+      const src = base + (k - 1) * 3;
+      /* Position — shift copy */
+      renderPositions[dst]     = renderPositions[src];
+      renderPositions[dst + 1] = renderPositions[src + 1];
+      renderPositions[dst + 2] = renderPositions[src + 2];
+      /* Color — shift copy (the alpha decay hides whatever color ends up here) */
+      renderTints[dst]     = renderTints[src];
+      renderTints[dst + 1] = renderTints[src + 1];
+      renderTints[dst + 2] = renderTints[src + 2];
+    }
+    const head = base;
+    renderPositions[head]     = positions[i * 3];
+    renderPositions[head + 1] = positions[i * 3 + 1];
+    renderPositions[head + 2] = positions[i * 3 + 2];
+    /* Slot 0 color is written by updateColors (which knows the current theme palette) */
+  }
+}
+
+function updateColors(t) {
+  const fn = themes[currentTheme];
+  /* Write only slot 0 (the head). Older slots inherit their previous color via
+     shiftTrails → produces a "colors-along-the-trail" effect as particles move. */
+  for (let i = 0; i < N; i++) {
+    const i3 = i * 3;
+    const px = positions[i3], py = positions[i3 + 1], pz = positions[i3 + 2];
+    const vx = velocities[i3], vy = velocities[i3 + 1], vz = velocities[i3 + 2];
+    const vMag = Math.sqrt(vx * vx + vy * vy + vz * vz);
+    const rgb = fn(i, px, py, pz, vMag, t);
+    const off = i * HISTORY * 3;
+    renderTints[off]     = rgb[0];
+    renderTints[off + 1] = rgb[1];
+    renderTints[off + 2] = rgb[2];
+  }
+}
+
+/* ============================================================
+   Upload dynamic attributes to the GPU
+   ============================================================ */
+function uploadAttrs() {
+  particleGeometry.attributes.position.needsUpdate = true;
+  particleGeometry.attributes.aTint.needsUpdate = true;
+  /* aAlpha is a static buffer — uploaded once on init, never re-uploaded */
+}
+
+/* ============================================================
+   Render particles → Bloom → output
+   ============================================================ */
+function renderTrails() {
+  composer.render();
+}
+
+/* ============================================================
+   Window resize
+   ============================================================ */
+function onResize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+
+  bloomPass.setSize(w, h);
+  composer.setSize(w, h);
+
+  particleMaterial.uniforms.uPixelRatio.value = Math.min(window.devicePixelRatio, 2);
+}
+window.addEventListener('resize', onResize);
+
+/* ============================================================
+   FPS counter
+   ============================================================ */
+const fpsEl = document.getElementById('fps');
+let frames = 0, fpsTimer = 0;
+
+/* ============================================================
+   Main loop
+   ============================================================ */
+const clock = new THREE.Clock();
+function animate() {
+  requestAnimationFrame(animate);
+  const dt0 = clock.getDelta();
+  const t = clock.elapsedTime;
+
+  // Shape morph (eases `homes` from homesPrev to homesNext)
+  applyMorph(dt0);
+
+  // Physics (fixed-step substepping keeps forces frame-rate independent)
+  stepAcc += Math.min(dt0, 0.1);
+  let steps = 0;
+  while (stepAcc >= STEP_DT && steps < MAX_STEPS_PER_FRAME) {
+    stepPhysics(STEP_DT);
+    /* Boids stacks on top of the spring/mouse/impulse forces — separation-heavy
+       settings will scatter the swarm from any local attractor, on purpose */
+    if (boidsEnabled) {
+      rebuildBoidsGrid();
+      applyBoids(STEP_DT);
+    }
+    stepAcc -= STEP_DT;
+    steps++;
+  }
+
+  // Shockwave decay
+  if (impulseT > 0) {
+    impulseT -= dt0;
+    if (impulseT < 0) impulseT = 0;
+  }
+
+  // Idle autorotate
+  idleTimer += dt0;
+  if (mouseActive || impulseT > 0 || morphActive) idleTimer = 0;
+  if (idleTimer > IDLE_ROTATE_DELAY) {
+    particleGroup.rotation.y += 0.12 * dt0;
+    particleGroup.rotation.x = 0.08 * Math.sin(t * 0.3);
+  } else {
+    // Smoothly snap back to neutral
+    particleGroup.rotation.y *= Math.pow(0.96, dt0 * 60);
+    particleGroup.rotation.x *= Math.pow(0.96, dt0 * 60);
+  }
+
+  // Pulse attractor meshes — gives the placeholders a "living" feel
+  for (let i = 0; i < attractors.length; i++) {
+    const a = attractors[i];
+    const s = 1.0 + ATTRACTOR_PULSE_AMP * Math.sin(t * ATTRACTOR_PULSE_FREQ + a.phase);
+    a.mesh.scale.setScalar(s);
+  }
+
+  // Trail shift: write positions into slot 0, shift the rest back
+  shiftTrails();
+
+  // Color update (cheap: N*HISTORY same-color writes)
+  updateColors(t);
+
+  // Upload attributes and render
+  uploadAttrs();
+  renderTrails();
+
+  // OrbitControls damping update
+  controls.update();
+
+  // FPS
+  frames++;
+  fpsTimer += dt0;
+  if (fpsTimer >= 0.5) {
+    const fps = Math.round(frames / fpsTimer);
+    fpsEl.textContent = 'FPS · ' + fps;
+    frames = 0;
+    fpsTimer = 0;
+  }
+}
+animate();
+onResize();
+</script>
+
+</body>
+</html>
