@@ -105,6 +105,7 @@ canvas { display: block; }
 #ui .group[data-kind="mode"]     { --g: #98e5c8; }   /* mint:      interaction mode */
 #ui .group[data-kind="theme"]    { --g: #c898ff; }   /* violet:    palette */
 #ui .group[data-kind="toggles"]  { --g: #ffb878; }   /* amber:     persistent behaviors */
+#ui .group[data-kind="audio"]    { --g: #ffd866; }   /* yellow:    audio reactivity */
 #ui .group[data-kind="actions"]   { --g: #ff8a90; }   /* coral:     one-shot actions */
 
 #ui .group label {
@@ -214,6 +215,13 @@ canvas { display: block; }
     <button id="boids">Flock</button>
     <button id="demo">Auto</button>
   </div>
+  <div class="group" data-kind="audio">
+    <label data-icon="♪">Audio</label>
+    <button id="audio-mic" title="React to microphone input">🎤 Mic</button>
+    <button id="audio-file" title="React to an uploaded audio file (loops)">📁 File</button>
+    <button id="audio-morph" title="Auto-morph shape on detected beats">Auto-Morph</button>
+    <input id="audio-file-input" type="file" accept="audio/*" style="display:none">
+  </div>
   <div class="group" data-kind="actions">
     <label data-icon="⊕">Action</label>
     <button id="impulse" title="Shockwave">Shockwave</button>
@@ -248,11 +256,11 @@ const STEP_DT = 1 / 60;                 // fixed physics step (seconds)
 const MAX_STEPS_PER_FRAME = 4;          // cap substeps to prevent spiral-of-death on slow frames
 const SPRING_K = 5.5;                   // spring-back strength toward shape home
 const DAMPING = 0.90;                   // velocity damping per step
-const ATTRACT_STRENGTH = 32;            // mouse attract/repel force magnitude
+const ATTRACT_STRENGTH = 22;            // mouse attract/repel force magnitude (lowered from 32 for a gentler feel)
 const ATTRACT_SIGMA = 1.6;              // mouse Gaussian falloff sigma (world units)
 const IMPULSE_STRENGTH = 110;           // shockwave force magnitude at peak
 const IMPULSE_DECAY = 2.6;              // shockwave decay rate
-const MORPH_DURATION = 1.2;             // shape-morph duration (seconds)
+const MORPH_DURATION = 0.9;             // shape-morph duration (seconds) — shortened from 1.2 so Auto-demo transitions feel snappier
 const IDLE_ROTATE_DELAY = 3.0;          // idle seconds before the scene starts autorotating
 const HISTORY = 6;                      // each particle drawn HISTORY times (slot 0 = newest, 5 = oldest)
 const TOTAL_POINTS = N * HISTORY;       // 30000 vertices total
@@ -273,6 +281,178 @@ const ATTRACTOR_PULSE_AMP  = 0.18;      // scale modulation amplitude during pul
 const ATTRACTOR_PULSE_FREQ = 2.0;       // pulse frequency (rad/sec)
 
 /* ============================================================
+   Audio-reactivity parameters
+   ============================================================ */
+const AUDIO_FFT_SIZE       = 512;       // 256 frequency bins after FFT
+const AUDIO_BIN_COUNT      = AUDIO_FFT_SIZE / 2;
+const AUDIO_BAND_BASS_END  = 8;         // bins 0..7   (~0–750 Hz @ 48kHz / fftSize 512, 93.75 Hz per bin)
+const AUDIO_BAND_MID_END   = 64;        // bins 8..63  (~750 Hz – 6 kHz)
+const AUDIO_BAND_TREBLE_END= AUDIO_BIN_COUNT;
+const AUDIO_EMA            = 0.25;      // EMA smoothing factor (0 = no follow, 1 = no smoothing)
+const AUDIO_PULSE_FORCE    = 18;        // radial kick amplitude per unit bass
+const AUDIO_GLOW_BASE      = 1.2;       // bloom strength baseline (matches existing bloomPass init)
+const AUDIO_GLOW_RANGE     = 1.8;       // additional bloom at full treble
+const AUDIO_SPRING_KICK    = 6.0;       // extra spring stiffness per unit mid
+const BEAT_COOLDOWN_MS     = 180;       // minimum ms between beat-triggered impulses
+const BEAT_THRESHOLD_RATIO = 1.55;      // bass must exceed rolling-mean × this to count as a beat
+const BEAT_ROLLING_WIN     = 60;        // rolling-window length (frames) for mean
+const AUTO_MORPH_EVERY     = 8;         // after this many beats, force a shape switch
+
+/* Audio state — exposed for the physics loop and the UI to read every frame. */
+const audio = {
+  bands: { bass: 0, mid: 0, treble: 0 }, // normalized 0..1
+  energy: 0,                              // overall 0..1
+  ready: false,                           // true once an AnalyserNode is pumping samples
+  autoMorph: false,
+  beats: 0
+};
+
+/* AudioEngine — single source of truth for the Web Audio graph.
+   Designed so that swapping mic ↔ file doesn't tear down the analyser pipeline. */
+let _audioCtx = null;
+let _analyser = null;
+let _audioSrc = null;     // current source node (MediaStreamSourceNode or AudioBufferSourceNode)
+let _mediaStream = null;  // mic handle, so we can stop tracks on switch
+let _audioBuffer = null;  // decoded file, so we can re-loop on demand
+
+function ensureAudioContext() {
+  if (_audioCtx) return _audioCtx;
+  _audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  _analyser = _audioCtx.createAnalyser();
+  _analyser.fftSize = AUDIO_FFT_SIZE;
+  _analyser.smoothingTimeConstant = 0.6; // built-in smoothing on top of our EMA
+  return _audioCtx;
+}
+
+async function startMic() {
+  const ctx = ensureAudioContext();
+  if (ctx.state === 'suspended') await ctx.resume();
+  try {
+    _mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (err) {
+    console.warn('Mic permission denied or unavailable:', err);
+    alert('Microphone access denied or unavailable.\n\n' + err.message);
+    return;
+  }
+  disconnectCurrentSource();
+  _audioSrc = ctx.createMediaStreamSource(_mediaStream);
+  _audioSrc.connect(_analyser);
+  audio.ready = true;
+}
+
+async function startFile(file) {
+  const ctx = ensureAudioContext();
+  if (ctx.state === 'suspended') await ctx.resume();
+  const buf = await file.arrayBuffer();
+  _audioBuffer = await ctx.decodeAudioData(buf);
+  disconnectCurrentSource();
+  stopMicTracks();
+  _audioSrc = ctx.createBufferSource();
+  _audioSrc.buffer = _audioBuffer;
+  _audioSrc.loop = true;
+  _audioSrc.connect(_analyser);
+  _audioSrc.connect(ctx.destination); // only the file goes to speakers — routing the mic there would feed back
+  _audioSrc.start(0);
+  audio.ready = true;
+}
+
+function stopAudio() {
+  disconnectCurrentSource();
+  stopMicTracks();
+  audio.ready = false;
+  audio.bands.bass = audio.bands.mid = audio.bands.treble = 0;
+  audio.energy = 0;
+}
+
+function stopMicTracks() {
+  if (_mediaStream) {
+    _mediaStream.getTracks().forEach(t => t.stop());
+    _mediaStream = null;
+  }
+}
+
+function disconnectCurrentSource() {
+  if (_audioSrc) {
+    try { _audioSrc.stop(); } catch (_) { /* already stopped */ }
+    try { _audioSrc.disconnect(); } catch (_) {}
+    _audioSrc = null;
+  }
+}
+
+/* Beat detection — simple energy-based detector on the bass band.
+   Keeps a rolling mean of the bass envelope and fires when current exceeds mean × threshold,
+   with a hard cooldown so a sustained bass note doesn't trigger a flurry of beats. */
+const _bassHistory = new Float32Array(BEAT_ROLLING_WIN);
+let _bassHistIdx = 0;
+let _bassHistFilled = 0;
+let _lastBeatTime = 0;
+function detectBeat(bass, nowMs) {
+  _bassHistory[_bassHistIdx] = bass;
+  _bassHistIdx = (_bassHistIdx + 1) % BEAT_ROLLING_WIN;
+  if (_bassHistFilled < BEAT_ROLLING_WIN) _bassHistFilled++;
+  let mean = 0;
+  for (let i = 0; i < _bassHistFilled; i++) mean += _bassHistory[i];
+  mean /= Math.max(1, _bassHistFilled);
+  if (_bassHistFilled < 8) return false; // not enough history yet
+  if (nowMs - _lastBeatTime < BEAT_COOLDOWN_MS) return false;
+  if (bass > mean * BEAT_THRESHOLD_RATIO && bass > 0.15) {
+    _lastBeatTime = nowMs;
+    return true;
+  }
+  return false;
+}
+
+/* Called once per animation frame from the main loop. Reads the analyser,
+   updates smoothed bands, runs beat detection, and feeds physics/reactive state. */
+const _spectrumBuf = new Uint8Array(AUDIO_BIN_COUNT);
+let _lastBands = { bass: 0, mid: 0, treble: 0 };
+function pollAudio(nowMs) {
+  if (!audio.ready || !_analyser) {
+    // decay back to zero when no source — prevents sudden stop from being felt as a beat
+    _lastBands.bass *= (1 - AUDIO_EMA);
+    _lastBands.mid *= (1 - AUDIO_EMA);
+    _lastBands.treble *= (1 - AUDIO_EMA);
+    audio.bands.bass = _lastBands.bass;
+    audio.bands.mid = _lastBands.mid;
+    audio.bands.treble = _lastBands.treble;
+    audio.energy = (audio.bands.bass + audio.bands.mid + audio.bands.treble) / 3;
+    return;
+  }
+  _analyser.getByteFrequencyData(_spectrumBuf);
+  // bin values are 0..255; dividing by 255 normalizes to 0..1
+  let bassSum = 0, midSum = 0, trebleSum = 0;
+  for (let i = 0; i < AUDIO_BAND_BASS_END; i++) bassSum += _spectrumBuf[i];
+  bassSum /= AUDIO_BAND_BASS_END * 255;
+  for (let i = AUDIO_BAND_BASS_END; i < AUDIO_BAND_MID_END; i++) midSum += _spectrumBuf[i];
+  midSum /= (AUDIO_BAND_MID_END - AUDIO_BAND_BASS_END) * 255;
+  for (let i = AUDIO_BAND_MID_END; i < AUDIO_BAND_TREBLE_END; i++) trebleSum += _spectrumBuf[i];
+  trebleSum /= (AUDIO_BAND_TREBLE_END - AUDIO_BAND_MID_END) * 255;
+  // EMA smoothing
+  _lastBands.bass   = _lastBands.bass   * (1 - AUDIO_EMA) + bassSum   * AUDIO_EMA;
+  _lastBands.mid    = _lastBands.mid    * (1 - AUDIO_EMA) + midSum    * AUDIO_EMA;
+  _lastBands.treble = _lastBands.treble * (1 - AUDIO_EMA) + trebleSum * AUDIO_EMA;
+  audio.bands.bass = _lastBands.bass;
+  audio.bands.mid = _lastBands.mid;
+  audio.bands.treble = _lastBands.treble;
+  audio.energy = (audio.bands.bass + audio.bands.mid + audio.bands.treble) / 3;
+
+  if (detectBeat(audio.bands.bass, nowMs)) {
+    audio.beats++;
+    // bass beat → shockwave (existing impulse system handles the visual)
+    fireImpulse();
+    if (audio.autoMorph && audio.beats % AUTO_MORPH_EVERY === 0) {
+      // skip if we're already mid-morph so we don't fight the in-progress transition
+      if (!morphActive) {
+        let next;
+        do { next = Math.floor(Math.random() * generators.length); }
+        while (next === currentShape && generators.length > 1);
+        switchShape(next);
+      }
+    }
+  }
+}
+
+/* ============================================================
    Utilities
    ============================================================ */
 function hslToRgb(h, s, l) {
@@ -289,10 +469,6 @@ const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
 /* ============================================================
    Scene / camera / renderer
    ============================================================ */
-const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x04060e);
-scene.fog = new THREE.FogExp2(0x04060e, 0.022);
-
 const camera = new THREE.PerspectiveCamera(
   50, window.innerWidth / window.innerHeight, 0.1, 200
 );
@@ -362,11 +538,12 @@ const attractorGroup = new THREE.Group();       // dropped into particlesScene s
 particlesScene.add(attractorGroup);
 
 function createAttractorMesh() {
-  /* Warm-white outer sphere + pure-white inner core — bloom naturally turns this into a glowing ember */
-  const outerGeom = new THREE.SphereGeometry(0.10, 14, 14);
-  const outerMat  = new THREE.MeshBasicMaterial({ color: 0xfff6d8 });
-  const innerGeom = new THREE.SphereGeometry(0.04, 10, 10);
-  const innerMat  = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  /* Planar disc: outer warm-white + inner pure-white, both billboarded toward the camera every frame.
+     Sizes (outer 0.12, inner 0.05) chosen so bloom still makes them read as glowing dots. */
+  const outerGeom = new THREE.CircleGeometry(0.12, 32);
+  const outerMat  = new THREE.MeshBasicMaterial({ color: 0xfff6d8, side: THREE.DoubleSide });
+  const innerGeom = new THREE.CircleGeometry(0.05, 24);
+  const innerMat  = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
   const g = new THREE.Group();
   g.add(new THREE.Mesh(outerGeom, outerMat));
   g.add(new THREE.Mesh(innerGeom, innerMat));
@@ -379,6 +556,7 @@ function addAttractor(worldPos) {
   attractorGroup.add(mesh);
   attractors.push({
     pos: worldPos.clone(),
+    local: new THREE.Vector3(),            // pos in particleGroup space, refreshed each frame by syncLocalTargets
     mesh,
     phase: Math.random() * Math.PI * 2     // randomized phase so pulses don't sync up
   });
@@ -559,9 +737,10 @@ const generators = [
     const half = (side - 1) / 2;
     const step = (SPHERE_R * 2) / (side - 1) * 1.05;
     for (let i = 0; i < N; i++) {
-      const a = Math.floor(i / (side * side));
-      const b = Math.floor((i % (side * side)) / side);
-      const c = i % side;
+      const j = i % (side * side * side);   // the N - 4913 leftovers double up on existing sites instead of spilling outside
+      const a = Math.floor(j / (side * side));
+      const b = Math.floor((j % (side * side)) / side);
+      const c = j % side;
       out[3 * i]     = (a - half) * step;
       out[3 * i + 1] = (b - half) * step;
       out[3 * i + 2] = (c - half) * step;
@@ -572,10 +751,9 @@ const generators = [
   function shapeTorus(out) {
     const R = 2.5;     // major radius
     const r = 0.85;    // minor radius
-    const vTurns = 6;  // wraps around the minor circle
     for (let i = 0; i < N; i++) {
       const u = (i / N) * Math.PI * 2;
-      const v = ((i * vTurns / N) % 1) * Math.PI * 2;
+      const v = ((i * 0.6180339887) % 1) * Math.PI * 2;   // golden-ratio stride spreads points over the whole surface
       const cosU = Math.cos(u), sinU = Math.sin(u);
       const cosV = Math.cos(v), sinV = Math.sin(v);
       out[3 * i]     = (R + r * cosV) * cosU;
@@ -639,18 +817,14 @@ const generators = [
     const apexY = 2.5;
     const half = 3.0;
     for (let i = 0; i < N; i++) {
-      const yT = Math.sqrt(i / N);    // bias toward the base
+      const yT = 1 - Math.cbrt(1 - i / N);    // bias toward the base: cross-section area ∝ (1-yT)², so this gives even volume density
       const yLevel = baseY + (apexY - baseY) * yT;
       const side = half * (1 - yT);
       const u = ((i * 7) % 97 + 0.5) / 97 - 0.5;
       const v = ((i * 13) % 89 + 0.5) / 89 - 0.5;
-      const rotY = (i * 0.137) % 1;
-      const cR = Math.cos(rotY * Math.PI * 2);
-      const sR = Math.sin(rotY * Math.PI * 2);
-      const x1 = u * 2 * side, z1 = v * 2 * side;
-      out[3 * i]     = cR * x1 - sR * z1;
+      out[3 * i]     = u * 2 * side;
       out[3 * i + 1] = yLevel;
-      out[3 * i + 2] = sR * x1 + cR * z1;
+      out[3 * i + 2] = v * 2 * side;
     }
   },
 
@@ -682,7 +856,7 @@ const generators = [
     const w = 1.2;
     for (let i = 0; i < N; i++) {
       const u = (i / N) * Math.PI * 2;
-      const vFrac = ((i * 5) % N) / N;
+      const vFrac = (i * 0.6180339887) % 1;   // golden-ratio stride fills the strip width instead of 5 zigzag lines
       const v = (vFrac - 0.5) * 2;          // -1..1 across the strip width
       const halfTwist = u / 2;              // half-twist around the loop
       const ringR = R + v * w * Math.cos(halfTwist);
@@ -743,6 +917,21 @@ let pointerDownX = 0, pointerDownY = 0;
 /* Shockwave */
 const impulsePos = new THREE.Vector3();
 let impulseT = 0;
+
+/* Particle positions live in particleGroup's local space, which rotates during idle autorotate.
+   Mouse / impulse / attractor points are world-space, so map them into local space before physics. */
+const mouseLocal = new THREE.Vector3();
+const impulseLocal = new THREE.Vector3();
+const _invGroupMatrix = new THREE.Matrix4();
+function syncLocalTargets() {
+  particleGroup.updateMatrixWorld();
+  _invGroupMatrix.copy(particleGroup.matrixWorld).invert();
+  mouseLocal.copy(mouseWorld).applyMatrix4(_invGroupMatrix);
+  impulseLocal.copy(impulsePos).applyMatrix4(_invGroupMatrix);
+  for (let i = 0; i < attractors.length; i++) {
+    attractors[i].local.copy(attractors[i].pos).applyMatrix4(_invGroupMatrix);
+  }
+}
 
 /* ============================================================
    Initialization: snap the first frame into the shape-0 formation
@@ -823,11 +1012,15 @@ function resetAll() {
   // Reset trail-render buffers so old trail colors/positions don't bleed into the new state
   for (let i = 0; i < N; i++) {
     const i3 = i * 3;
+    const head = i * HISTORY * 3;
     for (let k = 0; k < HISTORY; k++) {
       const dst = (i * HISTORY + k) * 3;
       renderPositions[dst]     = homes[i3];
       renderPositions[dst + 1] = homes[i3 + 1];
       renderPositions[dst + 2] = homes[i3 + 2];
+      renderTints[dst]     = renderTints[head];
+      renderTints[dst + 1] = renderTints[head + 1];
+      renderTints[dst + 2] = renderTints[head + 2];
     }
   }
   // Also snap current positions to the sphere so the very first frame after reset is the sphere
@@ -836,6 +1029,12 @@ function resetAll() {
   document.querySelectorAll('button[data-shape]').forEach(b => {
     b.classList.toggle('active', parseInt(b.dataset.shape, 10) === 0);
   });
+  // Audio, beat auto-morph and an in-flight shockwave would also keep pushing particles off the sphere
+  impulseT = 0;
+  stopAudio();
+  _clearAudioBtnActive();
+  audio.autoMorph = false;
+  _btnAutoMorph.classList.remove('active');
 }
 
 /* ============================================================
@@ -912,6 +1111,58 @@ document.getElementById('reset').addEventListener('click', () => {
   resetAll();
 });
 
+/* Audio bindings — Mic, File, Auto-Morph toggle.
+   Mic and File are mutually exclusive (one source at a time); clicking either while
+   the other is active stops the current source first. */
+const _audioFileInput = document.getElementById('audio-file-input');
+const _btnMic = document.getElementById('audio-mic');
+const _btnFile = document.getElementById('audio-file');
+const _btnAutoMorph = document.getElementById('audio-morph');
+
+function _clearAudioBtnActive() {
+  _btnMic.classList.remove('active');
+  _btnFile.classList.remove('active');
+}
+
+_btnMic.addEventListener('click', async () => {
+  if (audio.ready && _mediaStream) {
+    stopAudio();
+    _clearAudioBtnActive();
+    return;
+  }
+  await startMic();
+  if (audio.ready && _mediaStream) { _clearAudioBtnActive(); _btnMic.classList.add('active'); }
+});
+
+_btnFile.addEventListener('click', () => {
+  if (audio.ready && !_mediaStream) {
+    stopAudio();
+    _clearAudioBtnActive();
+    return;
+  }
+  // open the hidden file input — startFile runs in the change handler
+  _audioFileInput.click();
+});
+_audioFileInput.addEventListener('change', async e => {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  try {
+    await startFile(file);
+  } catch (err) {
+    console.warn('Could not decode audio file:', err);
+    alert('Could not play this file as audio.\n\n' + err.message);
+  }
+  if (audio.ready && !_mediaStream) { _clearAudioBtnActive(); _btnFile.classList.add('active'); }
+  // reset the input so picking the same file again still fires 'change'
+  e.target.value = '';
+});
+
+_btnAutoMorph.addEventListener('click', () => {
+  audio.autoMorph = !audio.autoMorph;
+  audio.beats = 0; // reset beat counter so the first morph fires AUTO_MORPH_EVERY beats after toggling on
+  _btnAutoMorph.classList.toggle('active', audio.autoMorph);
+});
+
 /* ============================================================
    Mouse / touch → world point
    ============================================================ */
@@ -957,8 +1208,6 @@ window.addEventListener('pointerdown', e => {
   pointerDownX = e.clientX;
   pointerDownY = e.clientY;
   projectPointer(e.clientX, e.clientY);
-  // Mouse-down on canvas → trigger one shockwave
-  fireImpulse();
 });
 window.addEventListener('pointerup', e => {
   if (e.button !== undefined && e.button === 2) {
@@ -983,7 +1232,10 @@ function releasePointer() {
   impulseT = 0;          // also cancel any in-flight shockwave
 }
 /* pointerleave doesn't bubble, so we hook it on documentElement to catch "mouse left the page" */
-document.documentElement.addEventListener('pointerleave', releasePointer);
+/* Touch/pen fire pointerleave right after every lift — only drop tracking there, don't kill the shockwave */
+document.documentElement.addEventListener('pointerleave', e => {
+  if (e.pointerType === 'mouse') releasePointer(); else mouseActive = false;
+});
 document.documentElement.addEventListener('mouseleave', releasePointer);
 /* Compat for older browsers + losing focus to another app / screen lock */
 window.addEventListener('blur', releasePointer);
@@ -1019,11 +1271,15 @@ function handleTap(clientX, clientY) {
    Keyboard
    ============================================================ */
 window.addEventListener('keydown', e => {
-  // Number keys → shapes (1 maps to shape 0, etc.)
-  if (e.key === '1') { switchShape(0); e.preventDefault(); }
-  else if (e.key === '2') { switchShape(1); e.preventDefault(); }
-  else if (e.key === '3') { switchShape(2); e.preventDefault(); }
-  else if (e.key === '4') { switchShape(3); e.preventDefault(); }
+  // Leave browser/OS shortcuts (Cmd/Ctrl+R, Cmd+T, …) alone
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  // Shortcuts whose toolbar buttons stop the Auto demo do the same here (B / Flock doesn't)
+  if (/^[0-9atxr ]$/i.test(e.key) || e.key === 'ArrowLeft' || e.key === 'ArrowRight') stopDemo();
+  // Number keys 0–9 → shape index N
+  if (e.key >= '0' && e.key <= '9' && e.key.length === 1) {
+    switchShape(parseInt(e.key, 10));
+    e.preventDefault();
+  }
   // A → toggle attract/repel
   else if (e.key === 'a' || e.key === 'A') {
     setMode(!modeRepel);
@@ -1057,11 +1313,11 @@ window.addEventListener('keydown', e => {
   }
   // Arrow Left/Right → manual shape cycling
   else if (e.key === 'ArrowLeft') {
-    switchShape((currentShape + 3) % 4);
+    switchShape((currentShape + generators.length - 1) % generators.length);
     e.preventDefault();
   }
   else if (e.key === 'ArrowRight') {
-    switchShape((currentShape + 1) % 4);
+    switchShape((currentShape + 1) % generators.length);
     e.preventDefault();
   }
 });
@@ -1085,11 +1341,27 @@ function stepPhysics(dt) {
     vy += (hy - py) * SPRING_K * dt;
     vz += (hz - pz) * SPRING_K * dt;
 
+    // Audio-driven radial pulse — bass pushes particles outward from the origin.
+    // Mid boosts spring stiffness (per-particle jitter that reads as "the swarm reacting").
+    if (audio.ready && audio.bands.bass > 0.01) {
+      const kick = audio.bands.bass * AUDIO_PULSE_FORCE * dt;
+      const r = Math.sqrt(px * px + py * py + pz * pz) + 0.001;
+      vx += (px / r) * kick;
+      vy += (py / r) * kick;
+      vz += (pz / r) * kick;
+    }
+    if (audio.ready && audio.bands.mid > 0.01) {
+      const kick = audio.bands.mid * AUDIO_SPRING_KICK * dt;
+      vx += (hx - px) * kick;
+      vy += (hy - py) * kick;
+      vz += (hz - pz) * kick;
+    }
+
     // Mouse attract / repel
     if (mouseActive) {
-      const dx = mouseWorld.x - px;
-      const dy = mouseWorld.y - py;
-      const dz = mouseWorld.z - pz;
+      const dx = mouseLocal.x - px;
+      const dy = mouseLocal.y - py;
+      const dz = mouseLocal.z - pz;
       const d2 = dx * dx + dy * dy + dz * dz + 0.01;
       const g = Math.exp(-d2 / (2 * sig2));
       const invD = 1 / Math.sqrt(d2);
@@ -1102,7 +1374,7 @@ function stepPhysics(dt) {
     // Persistent attractors — one Gaussian pull per active attractor; same σ and strength as the mouse
     // so the feel carries over naturally when the user swaps between them
     for (let a = 0; a < attractors.length; a++) {
-      const ap = attractors[a].pos;
+      const ap = attractors[a].local;
       const dx = ap.x - px;
       const dy = ap.y - py;
       const dz = ap.z - pz;
@@ -1115,12 +1387,12 @@ function stepPhysics(dt) {
       vz += dz * invD * f * dt;
     }
 
-    // Shockwave: outward push from impulsePos (always repels), decays over ~0.4s
+    // Shockwave: outward push from impulsePos (always repels), decays over ~1s
     if (useImpulse) {
       const decay = Math.exp(-(1 - impulseT) * IMPULSE_DECAY);
-      const dx = px - impulsePos.x;
-      const dy = py - impulsePos.y;
-      const dz = pz - impulsePos.z;
+      const dx = px - impulseLocal.x;
+      const dy = py - impulseLocal.y;
+      const dz = pz - impulseLocal.z;
       const d2 = dx * dx + dy * dy + dz * dz + 0.05;
       const g = Math.exp(-d2 / 3.0);
       const invD = 1 / Math.sqrt(d2);
@@ -1152,8 +1424,11 @@ function stepPhysics(dt) {
 function applyMorph(dt) {
   if (!morphActive) return;
   morphTime += dt;
+  // Clamp morph progress so a frame stall can't push us past t=1.
   const t = Math.min(1, morphTime / MORPH_DURATION);
-  const eased = t * t * (3 - 2 * t);   // smoothstep
+  // easeOutCubic — strongest pull right at the switch (kills the smoothstep "lag start"),
+  // settles softly at the end so particles don't over-shoot and bounce.
+  const eased = 1 - Math.pow(1 - t, 3);
   for (let i = 0; i < N * 3; i++) {
     homes[i] = homesPrev[i] + eased * (homesNext[i] - homesPrev[i]);
   }
@@ -1350,11 +1625,20 @@ function animate() {
   requestAnimationFrame(animate);
   const dt0 = clock.getDelta();
   const t = clock.elapsedTime;
+  const nowMs = performance.now();
+
+  // Audio: read spectrum, smooth bands, detect beats, trigger impulses + auto-morph.
+  pollAudio(nowMs);
+
+  // Audio-driven bloom: treble boosts the post-process glow strength above its baseline.
+  // Runs every frame so the decaying bands ease bloom back to baseline after audio stops.
+  bloomPass.strength = AUDIO_GLOW_BASE + audio.bands.treble * AUDIO_GLOW_RANGE;
 
   // Shape morph (eases `homes` from homesPrev to homesNext)
   applyMorph(dt0);
 
   // Physics (fixed-step substepping keeps forces frame-rate independent)
+  syncLocalTargets();
   stepAcc += Math.min(dt0, 0.1);
   let steps = 0;
   while (stepAcc >= STEP_DT && steps < MAX_STEPS_PER_FRAME) {
@@ -1368,6 +1652,8 @@ function animate() {
     stepAcc -= STEP_DT;
     steps++;
   }
+  // Hit the substep cap: drop the backlog instead of fast-forwarding once the frame rate recovers
+  if (stepAcc >= STEP_DT) stepAcc = 0;
 
   // Shockwave decay
   if (impulseT > 0) {
@@ -1379,7 +1665,8 @@ function animate() {
   idleTimer += dt0;
   if (mouseActive || impulseT > 0 || morphActive) idleTimer = 0;
   if (idleTimer > IDLE_ROTATE_DELAY) {
-    particleGroup.rotation.y += 0.12 * dt0;
+    // Wrap to [-π, π) so the snap-back below never unwinds more than half a turn
+    particleGroup.rotation.y = THREE.MathUtils.euclideanModulo(particleGroup.rotation.y + 0.12 * dt0 + Math.PI, Math.PI * 2) - Math.PI;
     particleGroup.rotation.x = 0.08 * Math.sin(t * 0.3);
   } else {
     // Smoothly snap back to neutral
@@ -1387,11 +1674,13 @@ function animate() {
     particleGroup.rotation.x *= Math.pow(0.96, dt0 * 60);
   }
 
-  // Pulse attractor meshes — gives the placeholders a "living" feel
+  // Pulse attractor meshes — gives the placeholders a "living" feel.
+  // Also billboard the disc toward the camera so it always reads as a circle, not an edge.
   for (let i = 0; i < attractors.length; i++) {
     const a = attractors[i];
     const s = 1.0 + ATTRACTOR_PULSE_AMP * Math.sin(t * ATTRACTOR_PULSE_FREQ + a.phase);
     a.mesh.scale.setScalar(s);
+    a.mesh.quaternion.copy(camera.quaternion);
   }
 
   // Trail shift: write positions into slot 0, shift the rest back

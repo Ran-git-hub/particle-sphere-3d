@@ -12,8 +12,9 @@ An interactive gallery of **5,000 luminous particles** forming ten morphing 3D s
 - **Click-to-place gravity wells** — tap on the canvas to drop a persistent attractor that pulls particles forever (up to 12 simultaneous). Tap again on one to remove it.
 - **Boids swarm** — toggle Reynolds three-rule flocking (separation / alignment / cohesion) and watch emergent schools form and dissolve around the attractors.
 - **Shockwave** — a one-shot outward pulse that lets the spring forces snap everything back.
+- **Audio reactivity** — feed it the microphone or a looping audio file. Bass pushes particles outward, mids stiffen the springs, treble boosts the bloom, and bass beats fire shockwaves. Auto-Morph switches shape every 8 beats.
 - **Auto-demo mode** — sit back and let it cycle through shapes and themes.
-- **Hard reset** — single click (or `R`) zeroes velocities, drops boids/attractors, and snaps the formation back to the sphere instantly.
+- **Hard reset** — single click (or `R`) zeroes velocities, drops boids/attractors, stops audio and Auto-Morph, and snaps the formation back to the sphere instantly.
 
 ## Run it
 
@@ -50,7 +51,7 @@ Any tool that serves static files from the project directory on a port will work
 | Orbit camera | drag the canvas |
 | **Drop / remove a gravity pin** | single-click on the canvas (under 6px of movement, otherwise it counts as a drag) |
 | Repel while holding | right-click and hold (temporary, releases on mouse-up) |
-| Fire a shockwave | single-click anywhere on the canvas |
+| Fire a shockwave | `Space`, or the Shockwave button |
 
 ### Toolbar buttons (bottom of screen, grouped by accent color)
 
@@ -58,6 +59,7 @@ Any tool that serves static files from the project directory on a port will work
 - **Mode** ⌖ — Attract / Repel (what the cursor does while hovering)
 - **Theme** ◈ — palette
 - **Toggle** ◐ — Flock (boids) / Auto (demo cycle)
+- **Audio** ♪ — Mic / File (click again to stop) / Auto-Morph
 - **Action** ⊕ — Shockwave / Pins (clear all) / Reset
 
 ### Keyboard
@@ -73,6 +75,8 @@ Any tool that serves static files from the project directory on a port will work
 | `R` | reset everything to the sphere |
 | `←` / `→` | step backward / forward through shapes |
 
+Every shortcut except `B` also stops Auto-demo, like its toolbar button. Shortcuts are ignored while Cmd / Ctrl / Alt is held.
+
 ## How it works
 
 - **Three.js r160** loaded via `<script type="importmap">` from jsDelivr — `npm install` is not required and there is no `package.json`.
@@ -82,7 +86,7 @@ Any tool that serves static files from the project directory on a port will work
 - **Persistent attractors**: the `attractorGroup` lives in the same `particlesScene` the particles do, so the attractor markers go through the same `RenderPass → Bloom → Output` chain and share the cinematic look.
 - **Hard reset**: zero velocities, drop boids + attractor forces, snap `positions` and `homes` to the sphere, all in one frame.
 
-Everything fits in **one HTML file** (~1,300 lines).
+Everything fits in **one HTML file** (~1,700 lines).
 
 ## License
 
